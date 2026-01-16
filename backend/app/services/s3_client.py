@@ -1,0 +1,149 @@
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+from app.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
+
+_s3_client = None
+
+
+def get_s3_client():
+    """Create and return an S3 client configured for Timeweb Cloud"""
+    global _s3_client
+    if _s3_client is None:
+        _s3_client = boto3.client(
+            "s3",
+            endpoint_url=settings.S3_ENDPOINT_URL,
+            aws_access_key_id=settings.S3_ACCESS_KEY,
+            aws_secret_access_key=settings.S3_SECRET_KEY,
+            region_name=settings.S3_REGION,
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"}
+            )
+        )
+    return _s3_client
+
+
+def upload_file_to_s3(file_bytes: bytes, s3_key: str, content_type: str) -> bool:
+    """
+    Upload file bytes to S3
+
+    Args:
+        file_bytes: File content as bytes
+        s3_key: The S3 object key (path in bucket)
+        content_type: MIME type of the file
+
+    Returns:
+        True if successful, raises exception otherwise
+    """
+    client = get_s3_client()
+    try:
+        client.put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            Body=file_bytes,
+            ContentType=content_type
+        )
+        logger.info(f"Successfully uploaded {s3_key} to S3")
+        return True
+    except ClientError as e:
+        logger.error(f"Failed to upload {s3_key}: {e}")
+        raise
+
+
+def download_file_from_s3(s3_key: str) -> bytes:
+    """
+    Download file from S3
+
+    Args:
+        s3_key: The S3 object key
+
+    Returns:
+        File content as bytes
+    """
+    client = get_s3_client()
+    try:
+        response = client.get_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key
+        )
+        return response["Body"].read()
+    except ClientError as e:
+        logger.error(f"Failed to download {s3_key}: {e}")
+        raise
+
+
+def delete_file_from_s3(s3_key: str) -> bool:
+    """
+    Delete file from S3
+
+    Args:
+        s3_key: The S3 object key
+
+    Returns:
+        True if successful
+    """
+    client = get_s3_client()
+    try:
+        client.delete_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key
+        )
+        logger.info(f"Successfully deleted {s3_key} from S3")
+        return True
+    except ClientError as e:
+        logger.error(f"Failed to delete {s3_key}: {e}")
+        raise
+
+
+def generate_presigned_url(s3_key: str, expiration: int = 3600) -> str:
+    """
+    Generate a presigned URL for downloading a file
+
+    Args:
+        s3_key: The S3 object key
+        expiration: URL expiration time in seconds (default 1 hour)
+
+    Returns:
+        Presigned URL string
+    """
+    client = get_s3_client()
+    try:
+        url = client.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": s3_key
+            },
+            ExpiresIn=expiration
+        )
+        return url
+    except ClientError as e:
+        logger.error(f"Failed to generate presigned URL for {s3_key}: {e}")
+        raise
+
+
+def check_file_exists(s3_key: str) -> bool:
+    """
+    Check if a file exists in S3
+
+    Args:
+        s3_key: The S3 object key
+
+    Returns:
+        True if file exists, False otherwise
+    """
+    client = get_s3_client()
+    try:
+        client.head_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key
+        )
+        return True
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "404":
+            return False
+        raise

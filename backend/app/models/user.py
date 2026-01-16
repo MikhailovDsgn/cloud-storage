@@ -16,5 +16,6 @@ class User(Base):
     is_active = Column(Boolean, default=True)
     failed_login_attempts = Column(Integer, default=0)
     last_failed_login = Column(DateTime(timezone=True), nullable=True)
+    encryption_salt = Column(String(64), nullable=True)  # Base64 encoded salt for E2E encryption
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)

@@ -1,3 +1,5 @@
+import secrets
+import base64
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 from app import schemas
@@ -46,3 +48,22 @@ async def get_current_user(current_user: models.User = Depends(auth_service.get_
             (current_user.storage_used_bytes / current_user.storage_quota_bytes) * 100, 2
         ) if current_user.storage_quota_bytes > 0 else 0
     )
+
+
+@router.post("/encryption-salt")
+async def get_or_create_encryption_salt(
+    current_user: models.User = Depends(auth_service.get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Get or create user's encryption salt for E2E encryption.
+    Salt is generated once and stored server-side.
+    """
+    if not current_user.encryption_salt:
+        # Generate 32 random bytes, base64 encode
+        salt_bytes = secrets.token_bytes(32)
+        current_user.encryption_salt = base64.b64encode(salt_bytes).decode('utf-8')
+        db.commit()
+        db.refresh(current_user)
+
+    return {"salt": current_user.encryption_salt}

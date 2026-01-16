@@ -15,5 +15,12 @@ class File(Base):
     size_bytes = Column(BigInteger, nullable=False)
     mime_type = Column(String(255))
     is_deleted = Column(Boolean, default=False)
+    # E2E Encryption fields
+    is_encrypted = Column(Boolean, default=False)
+    encryption_iv = Column(String(24), nullable=True)  # Base64 encoded 12-byte IV
+    encryption_salt = Column(String(64), nullable=True)  # Base64 encoded per-file salt
+    encrypted_name = Column(String(2048), nullable=True)  # Encrypted filename
+    encrypted_name_iv = Column(String(24), nullable=True)  # IV for filename
+    original_mime_type = Column(String(255), nullable=True)  # Original MIME type before encryption
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
