@@ -9,7 +9,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     UPLOAD_DIR: str = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "uploads")
-    MAX_FILE_SIZE: int = 4 * 1024 * 1024  # 4 MB
+    MAX_FILE_SIZE: int = 1024 * 1024 * 1024  # 1 GB
+    CHUNK_SIZE: int = 5 * 1024 * 1024  # 5 MB (S3 multipart minimum)
+    UPLOAD_EXPIRY_HOURS: int = 24  # Multipart upload expiry
 
     # S3 Configuration (Timeweb Cloud)
     S3_ENDPOINT_URL: Optional[str] = None

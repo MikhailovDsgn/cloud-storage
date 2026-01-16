@@ -51,3 +51,50 @@ export interface EncryptedUploadParams {
 export interface ApiError {
   detail: string;
 }
+
+// Multipart upload types
+export interface InitiateUploadParams {
+  filename: string;
+  totalSize: number;
+  contentType?: string;
+  isEncrypted?: boolean;
+  encryptionIv?: string;
+  encryptionSalt?: string;
+  encryptedName?: string;
+  encryptedNameIv?: string;
+  originalName?: string;
+  originalMimeType?: string;
+}
+
+export interface InitiateUploadResponse {
+  upload_id: string;
+  chunk_size: number;
+  total_chunks: number;
+}
+
+export interface ChunkUploadResponse {
+  part_number: number;
+  etag: string;
+  uploaded_chunks: number;
+  total_chunks: number;
+}
+
+export interface UploadStatusResponse {
+  upload_id: string;
+  filename: string;
+  total_size: number;
+  total_chunks: number;
+  uploaded_chunks: number;
+  uploaded_parts: number[];
+  status: string;
+}
+
+export interface ChunkedUploadProgress {
+  phase: 'encrypting' | 'uploading';
+  encryptionProgress?: number;
+  uploadedChunks: number;
+  totalChunks: number;
+  uploadedBytes: number;
+  totalBytes: number;
+  percent: number;
+}

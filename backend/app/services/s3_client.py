@@ -147,3 +147,133 @@ def check_file_exists(s3_key: str) -> bool:
         if e.response["Error"]["Code"] == "404":
             return False
         raise
+
+
+# Multipart Upload Functions
+
+def create_multipart_upload(s3_key: str, content_type: str) -> str:
+    """
+    Initialize a multipart upload
+
+    Args:
+        s3_key: The S3 object key
+        content_type: MIME type of the file
+
+    Returns:
+        S3 Upload ID for the multipart upload
+    """
+    client = get_s3_client()
+    try:
+        response = client.create_multipart_upload(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            ContentType=content_type
+        )
+        upload_id = response["UploadId"]
+        logger.info(f"Created multipart upload for {s3_key}, UploadId: {upload_id}")
+        return upload_id
+    except ClientError as e:
+        logger.error(f"Failed to create multipart upload for {s3_key}: {e}")
+        raise
+
+
+def upload_part(s3_key: str, upload_id: str, part_number: int, data: bytes) -> str:
+    """
+    Upload a single part of a multipart upload
+
+    Args:
+        s3_key: The S3 object key
+        upload_id: The multipart upload ID
+        part_number: Part number (1-10000)
+        data: Part data as bytes
+
+    Returns:
+        ETag of the uploaded part
+    """
+    client = get_s3_client()
+    try:
+        response = client.upload_part(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            UploadId=upload_id,
+            PartNumber=part_number,
+            Body=data
+        )
+        etag = response["ETag"]
+        logger.debug(f"Uploaded part {part_number} for {s3_key}, ETag: {etag}")
+        return etag
+    except ClientError as e:
+        logger.error(f"Failed to upload part {part_number} for {s3_key}: {e}")
+        raise
+
+
+def complete_multipart_upload(s3_key: str, upload_id: str, parts: list[dict]) -> dict:
+    """
+    Complete a multipart upload
+
+    Args:
+        s3_key: The S3 object key
+        upload_id: The multipart upload ID
+        parts: List of {"PartNumber": int, "ETag": str}
+
+    Returns:
+        S3 response with Location, Bucket, Key, ETag
+    """
+    client = get_s3_client()
+    try:
+        response = client.complete_multipart_upload(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            UploadId=upload_id,
+            MultipartUpload={"Parts": parts}
+        )
+        logger.info(f"Completed multipart upload for {s3_key}")
+        return response
+    except ClientError as e:
+        logger.error(f"Failed to complete multipart upload for {s3_key}: {e}")
+        raise
+
+
+def abort_multipart_upload(s3_key: str, upload_id: str) -> None:
+    """
+    Abort/cancel a multipart upload
+
+    Args:
+        s3_key: The S3 object key
+        upload_id: The multipart upload ID
+    """
+    client = get_s3_client()
+    try:
+        client.abort_multipart_upload(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            UploadId=upload_id
+        )
+        logger.info(f"Aborted multipart upload for {s3_key}")
+    except ClientError as e:
+        logger.error(f"Failed to abort multipart upload for {s3_key}: {e}")
+        raise
+
+
+def list_multipart_parts(s3_key: str, upload_id: str) -> list[dict]:
+    """
+    List uploaded parts for a multipart upload
+
+    Args:
+        s3_key: The S3 object key
+        upload_id: The multipart upload ID
+
+    Returns:
+        List of parts with PartNumber, ETag, Size
+    """
+    client = get_s3_client()
+    try:
+        response = client.list_parts(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=s3_key,
+            UploadId=upload_id
+        )
+        return response.get("Parts", [])
+    except ClientError as e:
+        logger.error(f"Failed to list parts for {s3_key}: {e}")
+        raise

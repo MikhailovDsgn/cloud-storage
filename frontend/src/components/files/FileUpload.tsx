@@ -2,10 +2,12 @@ import { useState, useRef } from 'react';
 import type { DragEvent, ChangeEvent } from 'react';
 import { filesApi } from '../../services/api';
 import { useCrypto } from '../../context/CryptoContext';
+import { uploadLargeFile, uploadLargeEncryptedFile } from '../../services/chunkedUpload';
 import type { AxiosError } from 'axios';
-import type { ApiError } from '../../types';
+import type { ApiError, ChunkedUploadProgress } from '../../types';
 
-const MAX_FILE_SIZE = 4 * 1024 * 1024; // 4MB
+const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1 GB
+const CHUNK_THRESHOLD = 4 * 1024 * 1024; // Use chunked upload above 4 MB
 
 interface FileUploadProps {
   onUploadComplete: () => void;
@@ -14,6 +16,7 @@ interface FileUploadProps {
 interface UploadingFile {
   file: File;
   progress: number;
+  chunksInfo?: string;
   error?: string;
   status: 'pending' | 'encrypting' | 'uploading' | 'done' | 'error';
 }
@@ -32,56 +35,99 @@ export default function FileUpload({ onUploadComplete }: FileUploadProps) {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
+  const updateFileProgress = (
+    index: number,
+    progress: ChunkedUploadProgress
+  ) => {
+    setUploadingFiles((prev) =>
+      prev.map((f, i) => {
+        if (i !== index) return f;
+
+        if (progress.phase === 'encrypting') {
+          return {
+            ...f,
+            status: 'encrypting',
+            progress: progress.encryptionProgress || 0,
+          };
+        }
+
+        return {
+          ...f,
+          status: 'uploading',
+          progress: progress.percent,
+          chunksInfo: `${progress.uploadedChunks}/${progress.totalChunks} чанков`,
+        };
+      })
+    );
+  };
+
   const uploadFile = async (uploadingFile: UploadingFile, index: number) => {
     if (uploadingFile.file.size > MAX_FILE_SIZE) {
       setUploadingFiles((prev) =>
         prev.map((f, i) =>
-          i === index ? { ...f, status: 'error', error: 'Файл превышает 4 МБ' } : f
+          i === index ? { ...f, status: 'error', error: 'Файл превышает 1 ГБ' } : f
         )
       );
       return;
     }
 
     try {
-      if (isUnlocked) {
-        // Encrypt and upload
-        setUploadingFiles((prev) =>
-          prev.map((f, i) => (i === index ? { ...f, status: 'encrypting' } : f))
-        );
+      const useChunkedUpload = uploadingFile.file.size > CHUNK_THRESHOLD;
 
-        const encryptedResult = await encryptFileData(uploadingFile.file);
+      if (useChunkedUpload) {
+        // Large file - use chunked upload
+        if (isUnlocked) {
+          await uploadLargeEncryptedFile(
+            uploadingFile.file,
+            encryptFileData,
+            (progress) => updateFileProgress(index, progress)
+          );
+        } else {
+          await uploadLargeFile(
+            uploadingFile.file,
+            (progress) => updateFileProgress(index, progress)
+          );
+        }
+      } else {
+        // Small file - use single request upload
+        if (isUnlocked) {
+          setUploadingFiles((prev) =>
+            prev.map((f, i) => (i === index ? { ...f, status: 'encrypting' } : f))
+          );
 
-        setUploadingFiles((prev) =>
-          prev.map((f, i) => (i === index ? { ...f, status: 'uploading' } : f))
-        );
+          const encryptedResult = await encryptFileData(uploadingFile.file);
 
-        await filesApi.uploadEncrypted(
-          {
-            encryptedBlob: encryptedResult.encryptedBlob,
-            encryptionIv: encryptedResult.iv,
-            encryptionSalt: encryptedResult.salt,
-            encryptedName: encryptedResult.encryptedName,
-            encryptedNameIv: encryptedResult.encryptedNameIv,
-            originalName: uploadingFile.file.name,
-            originalMimeType: uploadingFile.file.type || 'application/octet-stream',
-          },
-          (progress) => {
+          setUploadingFiles((prev) =>
+            prev.map((f, i) => (i === index ? { ...f, status: 'uploading' } : f))
+          );
+
+          await filesApi.uploadEncrypted(
+            {
+              encryptedBlob: encryptedResult.encryptedBlob,
+              encryptionIv: encryptedResult.iv,
+              encryptionSalt: encryptedResult.salt,
+              encryptedName: encryptedResult.encryptedName,
+              encryptedNameIv: encryptedResult.encryptedNameIv,
+              originalName: uploadingFile.file.name,
+              originalMimeType: uploadingFile.file.type || 'application/octet-stream',
+            },
+            (progress) => {
+              setUploadingFiles((prev) =>
+                prev.map((f, i) => (i === index ? { ...f, progress } : f))
+              );
+            }
+          );
+        } else {
+          setUploadingFiles((prev) =>
+            prev.map((f, i) => (i === index ? { ...f, status: 'uploading' } : f))
+          );
+
+          await filesApi.upload(uploadingFile.file, (progress) => {
             setUploadingFiles((prev) =>
               prev.map((f, i) => (i === index ? { ...f, progress } : f))
             );
-          }
-        );
-      } else {
-        // Upload unencrypted
-        setUploadingFiles((prev) =>
-          prev.map((f, i) => (i === index ? { ...f, status: 'uploading' } : f))
-        );
-
-        await filesApi.upload(uploadingFile.file, (progress) => {
-          setUploadingFiles((prev) =>
-            prev.map((f, i) => (i === index ? { ...f, progress } : f))
-          );
-        });
+          });
+        }
       }
 
       setUploadingFiles((prev) =>
@@ -90,7 +136,7 @@ export default function FileUpload({ onUploadComplete }: FileUploadProps) {
       onUploadComplete();
     } catch (err) {
       const axiosError = err as AxiosError<ApiError>;
-      const errorMessage = axiosError.response?.data?.detail || 'Ошибка загрузки';
+      const errorMessage = axiosError.response?.data?.detail || (err as Error).message || 'Ошибка загрузки';
       setUploadingFiles((prev) =>
         prev.map((f, i) => (i === index ? { ...f, status: 'error', error: errorMessage } : f))
       );
@@ -141,11 +187,14 @@ export default function FileUpload({ onUploadComplete }: FileUploadProps) {
     setUploadingFiles((prev) => prev.filter((f) => f.status !== 'done' && f.status !== 'error'));
   };
 
-  const getStatusText = (status: UploadingFile['status']) => {
-    switch (status) {
+  const getStatusText = (file: UploadingFile) => {
+    switch (file.status) {
       case 'encrypting':
         return 'Шифрование...';
       case 'uploading':
+        if (file.chunksInfo) {
+          return `Загрузка... (${file.chunksInfo})`;
+        }
         return 'Загрузка...';
       case 'done':
         return 'Загружено';
@@ -177,7 +226,7 @@ export default function FileUpload({ onUploadComplete }: FileUploadProps) {
         <div className="text-gray-600">
           <p className="font-medium">Перетащите файлы сюда</p>
           <p className="text-sm text-gray-500 mt-1">или нажмите для выбора</p>
-          <p className="text-xs text-gray-400 mt-2">Максимальный размер файла: 4 МБ</p>
+          <p className="text-xs text-gray-400 mt-2">Максимальный размер файла: 1 ГБ</p>
           {isUnlocked && (
             <p className="text-xs text-green-600 mt-1 flex items-center justify-center gap-1">
               <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
@@ -222,12 +271,12 @@ export default function FileUpload({ onUploadComplete }: FileUploadProps) {
                       />
                     </div>
                     <span className="text-xs text-gray-500 mt-1">
-                      {getStatusText(file.status)}
+                      {getStatusText(file)} {file.status === 'uploading' && `${file.progress}%`}
                     </span>
                   </div>
                 )}
                 {file.status === 'done' && (
-                  <span className="text-xs text-green-600">{getStatusText(file.status)}</span>
+                  <span className="text-xs text-green-600">{getStatusText(file)}</span>
                 )}
                 {file.status === 'error' && (
                   <span className="text-xs text-red-600">{file.error}</span>
